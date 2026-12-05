@@ -1,5 +1,5 @@
 "use strict";
-const APP_VERSION="2026.12.05-bezp.8";
+const APP_VERSION="2026.12.05-bezp.9";
 /* Publiczna konfiguracja z config.js (adres backendu i Client ID – z założenia jawne, bez sekretów). */
 const CFG=Object.assign({apiUrl:"", googleClientId:"", orgName:""}, window.RK_CONFIG||{});
 /* ---------- constants ---------- */
@@ -1313,14 +1313,31 @@ function showSupMap(){
   modal(`<h2>Nazwy z Subiekta: ${esc(im.file.name)}</h2>${emptySup}<p class="muted small">${im.data.length.toLocaleString("pl-PL")} wierszy. Produkty łączą się z bazą po kodzie EAN. W raportach dla dystrybutora zamiast naszej nazwy i SKU pojawi się wybrane pole.</p>
   <div class="stack">${SUP_FIELDS.map(([k,l])=>`<label class="field"><span>${l}${k==="sup"?" <i>*</i>":""}</span><select class="inp" data-supmap="${k}"><option value="-1">— pomiń —</option>${im.headers.map((h,i)=>`<option value="${i}" ${im.map[k]===i?"selected":""}>${esc(h)}</option>`).join("")}</select></label>`).join("")}</div>
   <h3 style="margin-top:14px">Podgląd</h3><div class="tbl-wrap"><table class="tbl"><tr><th>EAN</th><th>Nazwa z Subiekta</th><th>Nasza nazwa w bazie</th></tr>${rows.slice(0,4).map(r=>{ const pr=(st.eanIdx.get(normEan(r[1]))||[])[0]; return `<tr><td class="mono">${esc(r[1])}</td><td><b>${esc(r[2])}</b></td><td class="muted">${esc(pr?pr[P.name]:"brak w bazie")}</td></tr>`; }).join("")}</table></div>
-  <p class="small"><b>${rows.length.toLocaleString("pl-PL")}</b> powiązań, z czego <b>${matched.toLocaleString("pl-PL")}</b> ma ten sam EAN co produkt w bazie${st.products.length?"":" (baza produktów jest pusta)"}. Import zastąpi dotychczasowe dane.</p>
+  <p class="small"><b>${rows.length.toLocaleString("pl-PL")}</b> powiązań, z czego <b>${matched.toLocaleString("pl-PL")}</b> ma ten sam EAN co produkt w bazie${st.products.length?"":" (baza produktów jest pusta)"}.</p>
+  <div class="chips" style="margin:8px 0">
+    <label><input type="radio" name="supMode" value="merge" ${st.supImp.mode!=="replace"?"checked":""}><span>Dopisz i zaktualizuj${st.sup.rows.length?` (obecnie ${st.sup.rows.length.toLocaleString("pl-PL")})`:""}</span></label>
+    <label><input type="radio" name="supMode" value="replace" ${st.supImp.mode==="replace"?"checked":""}><span>Zastąp wszystkie dotychczasowe</span></label>
+  </div>
+  <p class="muted small" style="margin-top:0">„Dopisz i zaktualizuj”: towary z tego pliku są dodawane, a te same EAN-y dostają nowe nazwy – można wczytywać kilka plików po kolei.</p>
   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="closeModal">Anuluj</button><button class="btn primary" data-act="runSupImport" ${rows.length?"":"disabled"}>Importuj</button></div>`);
   $$(".modal [data-supmap]").forEach(el=>el.onchange=()=>{ st.supImp.map[el.dataset.supmap]=Number(el.value); showSupMap(); });
+  $$(".modal input[name=supMode]").forEach(el=>el.onchange=()=>{ st.supImp.mode=el.value; });
+}
+/** Łączenie z dotychczasowymi nazwami: klucz = EAN (albo symbol, gdy brak EAN); nowszy plik wygrywa. */
+function mergeSupRows(oldRows, newRows){
+  const key=r=>normEan(r[1])||("s:"+String(r[0]||"").trim().toLowerCase());
+  const m=new Map(oldRows.map(r=>[key(r),r])); let added=0, updated=0;
+  for(const r of newRows){ const k=key(r); if(m.has(k)){ const o=m.get(k); if(o[2]!==r[2]||o[0]!==r[0]||o[3]!==r[3]) updated++; } else added++; m.set(k,r); }
+  return {rows:[...m.values()], added, updated};
 }
 async function runSupImport(){
-  const rows=supRowsFromImp(); if(!rows.length) return; closeModal();
+  const fresh=supRowsFromImp(); if(!fresh.length) return;
+  const mode=(($("input[name=supMode]:checked")||{}).value)||"merge"; closeModal();
+  let rows=fresh, info=`Zaimportowano ${fresh.length.toLocaleString("pl-PL")} ${plural(fresh.length,"nazwę","nazwy","nazw")} z Subiekta (zastąpiono poprzednie)`;
+  if(mode!=="replace"){ const r=mergeSupRows(st.sup.rows, fresh); rows=r.rows; info=`Nazwy z Subiekta: dodano ${r.added.toLocaleString("pl-PL")}, zaktualizowano ${r.updated.toLocaleString("pl-PL")}, razem ${rows.length.toLocaleString("pl-PL")}`; }
+  const fileName=mode!=="replace"&&st.sup.meta&&st.sup.meta.fileName?[...new Set([...String(st.sup.meta.fileName).split(", "), st.supImp.file.name])].slice(-5).join(", "):st.supImp.file.name;
   try{ localStorage.setItem("rk-supmap-"+st.supImp.kind, JSON.stringify({sig:st.supImp.sig, map:st.supImp.map})); }catch(e){}
-  try{ await saveSupMap(rows, st.supImp.file.name); st.supImp=null; busy(); toast(`Zaimportowano ${rows.length.toLocaleString("pl-PL")} ${plural(rows.length,"nazwę","nazwy","nazw")} z Subiekta`); render(); }
+  try{ await saveSupMap(rows, fileName); st.supImp=null; busy(); toast(info); render(); }
   catch(e){ busy(); toast("Nie udało się zapisać: "+(e.message||e), true); return; }
   await refreshSupNames(true);
 }
