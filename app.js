@@ -1,5 +1,5 @@
 "use strict";
-const APP_VERSION="2026.12.05-bezp.1";
+const APP_VERSION="2026.12.05-bezp.2";
 /* Publiczna konfiguracja z config.js (adres backendu i Client ID – z założenia jawne, bez sekretów). */
 const CFG=Object.assign({apiUrl:"", googleClientId:"", orgName:""}, window.RK_CONFIG||{});
 /* ---------- constants ---------- */
@@ -180,6 +180,7 @@ const API_MSG={
   forbidden:"Ta operacja wymaga uprawnień administratora.",
   bad_op:"Serwer ma starszą wersję skryptu. Wdróż nową wersję backendu.",
   integration_missing:"Integracja nie jest jeszcze skonfigurowana na serwerze.",
+  integration_error:"Błąd integracji zewnętrznej.",
   base_off:"Integracja z Base jest wyłączona.",
   not_found:"Nie znaleziono pliku na serwerze.",
   too_large:"Plik jest za duży.",
@@ -884,7 +885,7 @@ async function deleteBatch(){
 
 
 /* ---------- Base: przesunięcia międzymagazynowe ---------- */
-const BASE_SOFT=new Set(["limit","integration_missing","base_off","bad_request","not_found","forbidden"]);
+const BASE_SOFT=new Set(["limit","integration_missing","integration_error","base_off","bad_request","not_found","forbidden"]);
 async function baseCall(op, payload){ try{ return await Sync.call(op, payload, 120000); }catch(e){ if(BASE_SOFT.has(e.code)) return {done:false, error:e.message}; throw e; } }
 function baseOn(){ const b=st.settings.base; return !!(b && b.enabled && b.from && b.to); }
 function whName(id){ const w=((st.settings.base||{}).warehouses||[]).find(x=>String(x.id)===String(id)); return w?w.name:String(id||""); }
