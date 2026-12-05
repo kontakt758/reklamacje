@@ -1,5 +1,5 @@
 "use strict";
-const APP_VERSION="2026.12.05-bezp.6";
+const APP_VERSION="2026.12.05-bezp.8";
 /* Publiczna konfiguracja z config.js (adres backendu i Client ID – z założenia jawne, bez sekretów). */
 const CFG=Object.assign({apiUrl:"", googleClientId:"", orgName:""}, window.RK_CONFIG||{});
 /* ---------- constants ---------- */
@@ -157,7 +157,7 @@ const Remember = {
 function maskEmail(e){ const [a,b]=String(e||"").split("@"); return (a||"").slice(0,2)+"***@"+(b||""); }
 
 /* ---------- store: lokalnie (zaszyfrowane) + synchronizacja z serwerem ---------- */
-const SYNCABLE = p => /^(items|batches)\/[^/]+$/.test(p) || p==="config/settings" || /^config\/supmap(-\d+)?$/.test(p);
+const SYNCABLE = p => /^(items|batches)\/[^/]+$/.test(p) || /^links\/\d{8,14}$/.test(p) || p==="config/settings" || /^config\/supmap(-\d+)?$/.test(p);
 async function blobToB64(b){ return await new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(String(fr.result).split(",")[1]); fr.onerror=()=>rej(fr.error); fr.readAsDataURL(b); }); }
 async function b64ToBlob(d){ return new Blob([b64ToBytes(d)],{type:"image/jpeg"}); }
 const Store = {
@@ -672,7 +672,7 @@ const VIEWS = {
 
 function itemRow(i){
   const b=i.batchId?st.batches.find(x=>x.id===i.batchId):null;
-  return `<button class="li" data-act="openItem" data-id="${esc(i.id)}">${thumbHtml(i)}<div class="grow"><div class="t">${esc(i.name)}</div><div class="s"><span class="mono">${esc(i.ean||i.sku||"")}</span>${i.defectType?` · ${esc(i.defectType)}`:""}${Array.isArray(i.photos)&&i.photos.length?` · ${i.photos.length} zdj.`:""}${st.settings.base&&st.settings.base.enabled?(i.base&&i.base.err?` · <span style="color:var(--danger)">Base: błąd</span>`:(i.base&&i.base.moved>0?` · Base ✓`:"")):""}</div>${b?`<div class="s">${esc(b.number)} <span class="pill ${esc(b.status)}">${esc(BATCH_STATUS[b.status])}</span></div>`:""}</div><span class="qty">${esc(i.qty||1)}</span></button>`;
+  return `<button class="li" data-act="openItem" data-id="${esc(i.id)}">${thumbHtml(i)}<div class="grow"><div class="t">${esc(i.name)}</div><div class="s"><span class="mono">${esc(i.ean||i.sku||"")}</span>${st.sup.rows.length&&!supSku(i)?` · <span style="color:var(--warn)">brak nazwy z Subiekta</span>`:""}${i.defectType?` · ${esc(i.defectType)}`:""}${Array.isArray(i.photos)&&i.photos.length?` · ${i.photos.length} zdj.`:""}${st.settings.base&&st.settings.base.enabled?(i.base&&i.base.err?` · <span style="color:var(--danger)">Base: błąd</span>`:(i.base&&i.base.moved>0?` · Base ✓`:"")):""}</div>${b?`<div class="s">${esc(b.number)} <span class="pill ${esc(b.status)}">${esc(BATCH_STATUS[b.status])}</span></div>`:""}</div><span class="qty">${esc(i.qty||1)}</span></button>`;
 }
 function orderSort(a,b){
   const ao=a.orderNo||"", bo=b.orderNo||"";
@@ -736,7 +736,12 @@ function formView(){
   const sel=(k,arr)=>`<label class="field"><span>${esc(fLabel(k))}${req(k)}</span><select class="inp" name="${k}"><option value="">Wybierz…</option>${list(k,arr,i[k]).map(o=>`<option ${o===i[k]?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
   const txt=(k,ph="")=>`<label class="field"><span>${esc(fLabel(k))}${req(k)}</span><input class="inp" name="${k}" value="${esc(i[k])}" placeholder="${esc(ph)}"></label>`;
   if(fOn("resolution")) h+=sel("resolution", s.resolutions);
-  const g=[]; if(fOn("distributor")) g.push(sel("distributor", s.distributors)); if(fOn("supplierSku")) g.push(txt("supplierSku", "z pliku Subiekta (po EAN) lub wpisz ręcznie")); if(fOn("orderNo")) g.push(txt("orderNo","np. ZAM/2026/123")); if(fOn("deliveryNo")) g.push(txt("deliveryNo")); if(fOn("invoiceNo")) g.push(txt("invoiceNo")); if(fOn("lot")) g.push(txt("lot")); if(fOn("location")) g.push(txt("location","np. A-03-2"));
+  const g=[]; if(fOn("distributor")) g.push(sel("distributor", s.distributors)); if(fOn("supplierSku")){
+    if(!i.supplierSku){ const hit=(supFor(i.sku,i.ean)||[])[2]; if(hit) i.supplierSku=hit; }     // pozycje dodane przed importem z Subiekta
+    let hint="";
+    if(!i.supplierSku) hint=!st.sup.rows.length?"Nie zaimportowano nazw z Subiekta (Ustawienia → Nazwy z Subiekta).":!i.ean?"Pozycja nie ma EAN – wybierz towar przyciskiem „Znajdź w Subiekcie”.":`EAN ${i.ean} nie występuje w pliku z Subiekta. Kliknij „Znajdź w Subiekcie” i wybierz towar – powiązanie zostanie zapamiętane dla tego EAN.`;
+    g.push(`<div class="field"><span class="row" style="justify-content:space-between;margin-bottom:5px"><span>${esc(fLabel("supplierSku"))}${req("supplierSku")}</span><button type="button" class="btn sm" data-act="linkSup">${ICONS.search}Znajdź w Subiekcie</button></span><input class="inp" name="supplierSku" value="${esc(i.supplierSku)}" placeholder="np. TSRA 190 CH M">${hint?`<p class="small" style="margin:4px 0 0;color:var(--warn)">${esc(hint)}</p>`:""}</div>`);
+  } if(fOn("orderNo")) g.push(txt("orderNo","np. ZAM/2026/123")); if(fOn("deliveryNo")) g.push(txt("deliveryNo")); if(fOn("invoiceNo")) g.push(txt("invoiceNo")); if(fOn("lot")) g.push(txt("lot")); if(fOn("location")) g.push(txt("location","np. A-03-2"));
   if(g.length) h+=`<div class="grid2">${g.join("")}</div>`;
   if(fOn("notes")) h+=`<label class="field"><span>Uwagi wewnętrzne${req("notes")}</span><textarea class="inp" name="notes" style="min-height:64px" placeholder="Nie trafiają do zgłoszenia">${esc(i.notes)}</textarea></label>`;
   h+=`</div><div class="sticky-actions"><button class="btn primary grow" data-act="saveForm">${f.isNew?"Zapisz pozycję":"Zapisz zmiany"}</button>${f.isNew?"":`<button class="btn danger" data-act="deleteItem">Usuń</button>`}</div>`;
@@ -964,7 +969,8 @@ function baseStatusHtml(i){
   let h=`<div class="notice ${b.err?"":"info"}" style="margin-top:12px"><b>Base:</b> `;
   if(b.moved>0) h+=`przesunięto ${esc(b.moved)} szt. do magazynu „${esc(whName(st.settings.base.to))}”. `;
   if(b.shipped>0) h+=`Odesłano do dystrybutora i zdjęto z tego magazynu: ${esc(b.shipped)} szt. `;
-  else if(!b.err) h+=`towar nie został jeszcze przesunięty. `;
+  else if(!b.err && !(b.moved>0)) h+=`towar nie został jeszcze przesunięty. `;
+  else if(!b.err) h+=`Nie odesłano jeszcze do dystrybutora. `;
   if((b.docs||[]).length) h+=`<br><span class="small">${b.docs.some(d=>!d.stock)?"Dokumenty":"Historia"}: ${b.docs.map(d=>`${esc(d.n)} (${d.kind==="ship"?(d.dir==="out"?"wydano ":"zwrot "):""}${d.dir==="out"||d.kind==="ship"?"":"−"}${esc(d.qty)} szt.${d.abandoned?", niezatwierdzony szkic – usuń go w Base":d.draft?", szkic":""})`).join(", ")}</span>`;
   if(task && !task.failed) h+=`<br><span class="small">Czeka na wysłanie do Base.</span>`;
   if(b.err) h+=`<br><span style="color:var(--danger)">${esc(b.err)}</span><div style="margin-top:8px"><button class="btn sm" data-act="baseRetry" data-id="${esc(i.id)}">Ponów</button></div>`;
@@ -1228,10 +1234,11 @@ ${b.note?`<p>${esc(b.note)}</p>`:""}
 
 /* ---------- supplier SKU map ---------- */
 const SUP_CHUNK=400;
-const SUP_FIELDS=[["ean","EAN / kod kreskowy",["ean","kod kreskowy","podstawowy kod kreskowy","produkt_ean","kod ean","ean13"]],["sup","Nazwa z Subiekta (trafia do raportu)",["nazwa","nazwa towaru"]]];
+const SUP_FIELDS=[["ean","EAN / kod kreskowy",["ean","kod kreskowy","podstawowy kod kreskowy","produkt_ean","kod ean","ean13"]],["sup","Nazwa z Subiekta (trafia do raportu)",["nazwa","nazwa towaru"]],["sym","Symbol (opcjonalnie – do wyszukiwania)",["symbol"]],["opis","Opis (opcjonalnie – do wyszukiwania)",["opis"]]];
 function supIndex(){ st.sup.bySku=new Map(); st.sup.byEan=new Map(); for(const r of st.sup.rows){ if(r[0]) st.sup.bySku.set(String(r[0]).trim().toLowerCase(), r); const e=normEan(r[1]); if(e) st.sup.byEan.set(e, r); } }
 async function loadSupMap(){ const meta=await Store.get("config/supmap"); let rows=[]; if(meta&&meta.chunks){ for(let i=0;i<meta.chunks;i++){ const c=await Store.get("config/supmap-"+i); if(c&&c.rows) rows=rows.concat(c.rows); } } st.sup.meta=meta; st.sup.rows=rows; supIndex(); }
-function supFor(sku, ean){ const e=normEan(ean); return (e && st.sup.byEan.get(e)) || null; }
+/** Nazwa z Subiekta: najpierw ręczne powiązanie (links/<EAN>, wspólne dla wszystkich), potem plik z Subiekta po EAN. */
+function supFor(sku, ean){ const e=normEan(ean); if(e && st.links && st.links.has(e)){ const l=st.links.get(e); return [l.symbol||"", e, l.name, ""]; } return (e && st.sup.byEan.get(e)) || null; }
 function supSku(i){ return (i&&i.supplierSku) || (supFor(i&&i.sku, i&&i.ean)||[])[2] || ""; }
 async function saveSupMap(rows, fileName){
   const old=st.sup.meta?st.sup.meta.chunks||0:0; const chunks=Math.ceil(rows.length/SUP_CHUNK);
@@ -1296,7 +1303,7 @@ async function importSup(file){
 }
 function supRowsFromImp(){
   const im=st.supImp, m=im.map, g=(r,k)=>m[k]>=0?String(r[m[k]]??"").trim():"";
-  return im.data.map(r=>["", g(r,"ean"), g(r,"sup"), ""]).filter(r=>r[2]&&normEan(r[1]));
+  return im.data.map(r=>[g(r,"sym"), g(r,"ean"), g(r,"sup"), g(r,"opis").slice(0,120)]).filter(r=>r[2]&&(normEan(r[1])||r[0]));
 }
 function showSupMap(){
   const im=st.supImp; const rows=supRowsFromImp();
@@ -1317,6 +1324,56 @@ async function runSupImport(){
   catch(e){ busy(); toast("Nie udało się zapisać: "+(e.message||e), true); return; }
   await refreshSupNames(true);
 }
+/* ---------- ręczne powiązanie pozycji z towarem z Subiekta ---------- */
+const SUP_ABBR={premium:"prem",czekoladowy:"czek",blekitny:"blek",blekit:"blek",bialy:"bial",czarny:"czar",granatowy:"gran",czerwony:"czerw",zielony:"ziel",szary:"szar",zolty:"zolt",koszulka:"shirt",tshirt:"shirt"};
+function supSearch(q){
+  const toks=fold(q).replace(/t ?shirt/g,"tshirt").split(" ").filter(Boolean); if(!toks.length) return [];
+  const size=toks[toks.length-1];
+  const scored=[];
+  for(const r of st.sup.rows){
+    const hay=" "+fold([r[0],r[2],r[3]].join(" ")).replace(/t ?shirt/g,"tshirt")+" ", words=hay.trim().split(" ");
+    let sc=0;
+    for(const t of toks){
+      if(t.length<=3 && /^(x{0,3}s|x{0,4}l|m|\d?xl)$/.test(t)) continue;                      // rozmiar liczony osobno
+      const ab=SUP_ABBR[t];
+      if(hay.includes(" "+t) || (t.length>=4 && hay.includes(t.slice(0,4))) || (ab && hay.includes(ab))) sc+=2;
+      else if(words.some(w=>w.length>=3 && t.startsWith(w))) sc+=1;
+    }
+    if(!sc) continue;
+    const last=words[words.length-1], symLast=fold(r[0]).split(" ").pop();
+    if(/^(x{0,3}s|x{0,4}l|m|\d?xl)$/.test(size) && (last===size || symLast===size)) sc+=3;
+    scored.push([sc,r]);
+  }
+  return scored.sort((a,b)=>b[0]-a[0]).slice(0,30).map(x=>x[1]);
+}
+function showSupSearch(q){
+  const draw=()=>{
+    const hits=st.supHits=supSearch($("#supQ").value);
+    $("#supRes").innerHTML=hits.length?`<div class="list">${hits.map((r,ix)=>`<button class="li" data-act="pickSup" data-ix="${ix}"><div class="grow"><div class="t">${esc(r[2])}</div><div class="s mono">${esc([r[0],r[1]].filter(Boolean).join(" · "))}</div>${r[3]?`<div class="s">${esc(r[3])}</div>`:""}</div></button>`).join("")}</div>`:`<div class="empty">Brak wyników. Wpisz fragment nazwy, symbolu albo opisu z Subiekta (np. „TSRA 190 L” albo „premium błękit L”).</div>`;
+  };
+  modal(`<h2>Znajdź towar w Subiekcie</h2><p class="muted small">Wybierz towar – jego nazwa trafi do pozycji i zostanie zapamiętana dla tego EAN (także na innych urządzeniach).</p>
+    <input class="inp" id="supQ" value="${esc(q)}" autocomplete="off"><div id="supRes" style="margin-top:10px;max-height:52vh;overflow:auto"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-act="closeModal">Anuluj</button></div>`);
+  $("#supQ").addEventListener("input", ()=>{ clearTimeout(st._sq); st._sq=setTimeout(draw,150); });
+  draw();
+}
+async function linkSupplier(r){
+  const f=st.form; if(!f) return; const i=f.item, name=String(r[2]||"").trim(); if(!name) return;
+  closeModal();
+  i.supplierSku=name; const inp=$("input[name=supplierSku]"); if(inp) inp.value=name;
+  const e=normEan(i.ean);
+  try{
+    if(e){
+      await Store.set("links/"+e, {ean:e, name, symbol:r[0]||""});
+      st.links=st.links||new Map(); st.links.set(e,{ean:e, name, symbol:r[0]||""});
+      // ta pozycja (jeśli już zapisana) i inne pozycje z tym samym EAN – od razu, bez czekania na „Zapisz zmiany”
+      for(const x of st.items.filter(x=>normEan(x.ean)===e && x.supplierSku!==name)){ const ni=clone(x); ni.supplierSku=name; ni.updatedAt=now(); await Store.set("items/"+ni.id, ni); upsertLocal(ni); }
+    }
+    else if(!f.isNew){ const cur=st.items.find(x=>x.id===i.id); if(cur){ const ni=clone(cur); ni.supplierSku=name; ni.updatedAt=now(); await Store.set("items/"+ni.id, ni); upsertLocal(ni); } }
+    toast(f.isNew?`Wpisano „${name}”. Zapisz pozycję.`:`Powiązano z „${name}” i zapisano.`);
+  }catch(err){ toast("Nie udało się zapisać powiązania: "+(err.message||err), true); }
+}
+
 /** Nazwa z Subiekta jest zapisywana w pozycji przy skanowaniu – po nowym imporcie trzeba ją zaktualizować w pozycjach już dodanych. */
 async function refreshSupNames(afterImport){
   const diff=st.items.map(i=>({i, n:(supFor(i.sku,i.ean)||[])[2]||""})).filter(x=>x.n && x.n!==(x.i.supplierSku||""));
@@ -1667,6 +1724,8 @@ const ACT={
   baseRetryAll:async ()=>{ Object.values(Sync.out.base||{}).forEach(t=>t.failed=false); await Sync.saveOut(); Sync.schedule(100); toast("Ponawiam…"); },
   pdfBatch:()=>pdfBatch(),
   refreshSup:()=>refreshSupNames(false),
+  linkSup:()=>{ if(!st.sup.rows.length){ toast("Najpierw administrator musi zaimportować plik z Subiekta (Ustawienia → Nazwy z Subiekta).", true); return; } collectForm(); const i=st.form.item; showSupSearch(String((i.sku||"")+" "+(i.name||"")).replace(/[_]/g," ").trim()); },
+  pickSup:async (el)=>{ const r=(st.supHits||[])[+el.dataset.ix]; if(r) await linkSupplier(r); },
   clearSup:async ()=>{ if(await confirmBox("Usunąć wszystkie nazwy z Subiekta? Nazwy zapisane już w pozycjach zostaną.","Usuń",true)){ try{ await saveSupMap([],""); busy(); render(); toast("Usunięto powiązania"); }catch(e){ busy(); toast("Nie udało się usunąć", true); } } },
   syncInfo:()=>{ st.sub=null; st.form=null; go("settings"); setTimeout(()=>{ const s=$("#account"); s&&s.scrollIntoView(); },50); },
   syncNow:()=>Sync.run(),
@@ -1753,6 +1812,9 @@ async function startApp(){
   try{ await loadProducts(); }catch(e){ console.warn(e); toast("Nie udało się wczytać bazy produktów", true); }
   try{ await loadSupMap(); }catch(e){ console.warn(e); }
   st.items=await Local.list("items"); st.batches=await Local.list("batches");
+  const setLinks=list=>{ st.links=new Map(list.filter(l=>l&&l.name).map(l=>[normEan(l.ean||l.id), l])); };
+  setLinks(await Local.list("links"));
+  Local.listeners.links=[list=>{ setLinks(list); }];
   let ready=false;
   const onData=()=>{ if(!ready) return; if(st.sub==="form") { renderTabs(); return; } if(st.view==="settings"&&!st.sub){ renderTabs(); return; } refresh(); };
   Local.listeners.items=[list=>{ st.items=list; onData(); }];

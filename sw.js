@@ -1,7 +1,7 @@
 /* Service worker: zapisuje w pamięci podręcznej WYŁĄCZNIE publiczne pliki aplikacji z tej samej domeny
    (kod, ikony, fonty, biblioteki). Odpowiedzi API, zdjęcia, dane i skrypt logowania Google nigdy
    nie trafiają do cache. Przy każdej zmianie plików aplikacji podnieś VERSION. */
-const VERSION = "rk-2026-12-05-bezp-6";
+const VERSION = "rk-2026-12-05-bezp-8";
 const SHELL = [
   "./", "./index.html", "./app.js", "./config.js", "./manifest.webmanifest",
   "./lib/papaparse.min.js", "./lib/jszip.min.js", "./fonts/fonts.css",
