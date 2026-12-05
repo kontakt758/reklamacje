@@ -1,5 +1,5 @@
 "use strict";
-const APP_VERSION="2026.12.05-bezp.4";
+const APP_VERSION="2026.12.05-bezp.6";
 /* Publiczna konfiguracja z config.js (adres backendu i Client ID – z założenia jawne, bez sekretów). */
 const CFG=Object.assign({apiUrl:"", googleClientId:"", orgName:""}, window.RK_CONFIG||{});
 /* ---------- constants ---------- */
@@ -1014,6 +1014,7 @@ async function jhkAssign(items){
     for(let round=0; round<5; round++){      // dokumenty, których pozycje nie zdążyły się pobrać, dociągamy w kolejnych rundach
       r=await Sync.call("jhkFind",{products:Object.values(prods), months:Number((st.settings.jhk||{}).months)||6},330000);
       if(!(r.stats && r.stats.pending>0)) break;
+      if(r.stats.warning) await sleep(5000);
       busy(`Pobieram pozycje dokumentów dystrybutora… zostało ${r.stats.pending}`);
     }
   }
@@ -1047,6 +1048,7 @@ async function jhkAssign(items){
   const kinds=r.stats&&r.stats.kinds?Object.entries(r.stats.kinds).map(([k,v])=>`${k}: ${v}`).join(", "):"";
   const notFound=st.items.filter(x=>ids.has(x.id) && x.jhk && x.jhk.none).map(x=>x.name+(x.ean?` (${x.ean})`:""));
   modal(`<h2>Przypisano zamówienia</h2>${notFound.length?`<p class="small">Nie znaleziono: ${esc(notFound.slice(0,20).join("; "))}${notFound.length>20?"…":""}. Sprawdź je w Ustawieniach → „Sprawdź produkt w dokumentach”.</p>`:""}<p>Dopasowano: <b>${ok}</b>${short?`, z ostrzeżeniem o ilości: <b>${short}</b>`:""}${none?`, bez zamówienia: <b>${none}</b>`:""}.</p>
+  ${r.stats&&r.stats.warning?`<div class="notice small">Serwer dystrybutora chwilowo nie odpowiadał (${esc(r.stats.warning)}). Użyto dokumentów już pobranych – uruchom przypisanie ponownie za kilka minut.</div>`:""}
   <p class="muted small">Przeszukano ${esc(r.stats?r.stats.docs:0)} dokumentów dystrybutora (${esc(kinds)}).${r.stats&&r.stats.pending?` ${esc(r.stats.pending)} dokumentów czeka jeszcze na pobranie pozycji – uruchom przypisanie ponownie.`:""}</p>
   ${short?`<p class="small">„Ilość większa niż w zamówieniu” oznacza, że żadne zamówienie nie miało wystarczającej liczby sztuk. Sprawdź te pozycje i w razie potrzeby wybierz inne zamówienie.</p>`:""}
   <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="closeModal">OK</button></div>`);
@@ -1299,7 +1301,8 @@ function supRowsFromImp(){
 function showSupMap(){
   const im=st.supImp; const rows=supRowsFromImp();
   const matched=rows.filter(r=>st.eanIdx.has(normEan(r[1]))).length;
-  const emptySup=im.map.sup<0||im.map.ean<0 ? `<div class="notice" style="margin:10px 0">Wskaż pole z kodem EAN i pole „Nazwa” z Subiekta.</div>` : "";
+  const shortVals=rows.length && rows.filter(r=>String(r[2]).trim().length<=3).length > rows.length*0.5;
+  const emptySup=im.map.sup<0||im.map.ean<0 ? `<div class="notice" style="margin:10px 0">Wskaż pole z kodem EAN i pole „Nazwa” z Subiekta.</div>` : shortVals ? `<div class="notice" style="margin:10px 0">Wybrane pole „Nazwa z Subiekta” zawiera głównie bardzo krótkie wartości (np. „${esc(rows.find(r=>String(r[2]).trim().length<=3)[2])}”) – to raczej rozmiar, nie nazwa towaru. Wybierz pole z pełną nazwą (np. „TSRA 190 CH M”).</div>` : "";
   modal(`<h2>Nazwy z Subiekta: ${esc(im.file.name)}</h2>${emptySup}<p class="muted small">${im.data.length.toLocaleString("pl-PL")} wierszy. Produkty łączą się z bazą po kodzie EAN. W raportach dla dystrybutora zamiast naszej nazwy i SKU pojawi się wybrane pole.</p>
   <div class="stack">${SUP_FIELDS.map(([k,l])=>`<label class="field"><span>${l}${k==="sup"?" <i>*</i>":""}</span><select class="inp" data-supmap="${k}"><option value="-1">— pomiń —</option>${im.headers.map((h,i)=>`<option value="${i}" ${im.map[k]===i?"selected":""}>${esc(h)}</option>`).join("")}</select></label>`).join("")}</div>
   <h3 style="margin-top:14px">Podgląd</h3><div class="tbl-wrap"><table class="tbl"><tr><th>EAN</th><th>Nazwa z Subiekta</th><th>Nasza nazwa w bazie</th></tr>${rows.slice(0,4).map(r=>{ const pr=(st.eanIdx.get(normEan(r[1]))||[])[0]; return `<tr><td class="mono">${esc(r[1])}</td><td><b>${esc(r[2])}</b></td><td class="muted">${esc(pr?pr[P.name]:"brak w bazie")}</td></tr>`; }).join("")}</table></div>
@@ -1311,7 +1314,20 @@ async function runSupImport(){
   const rows=supRowsFromImp(); if(!rows.length) return; closeModal();
   try{ localStorage.setItem("rk-supmap-"+st.supImp.kind, JSON.stringify({sig:st.supImp.sig, map:st.supImp.map})); }catch(e){}
   try{ await saveSupMap(rows, st.supImp.file.name); st.supImp=null; busy(); toast(`Zaimportowano ${rows.length.toLocaleString("pl-PL")} ${plural(rows.length,"nazwę","nazwy","nazw")} z Subiekta`); render(); }
-  catch(e){ busy(); toast("Nie udało się zapisać: "+(e.message||e), true); }
+  catch(e){ busy(); toast("Nie udało się zapisać: "+(e.message||e), true); return; }
+  await refreshSupNames(true);
+}
+/** Nazwa z Subiekta jest zapisywana w pozycji przy skanowaniu – po nowym imporcie trzeba ją zaktualizować w pozycjach już dodanych. */
+async function refreshSupNames(afterImport){
+  const diff=st.items.map(i=>({i, n:(supFor(i.sku,i.ean)||[])[2]||""})).filter(x=>x.n && x.n!==(x.i.supplierSku||""));
+  if(!diff.length){ if(!afterImport) toast("Wszystkie pozycje mają aktualne nazwy z Subiekta"); return; }
+  const ex=diff[0];
+  if(!await confirmBox(`${diff.length} ${plural(diff.length,"pozycja ma","pozycje mają","pozycji ma")} inną nazwę z Subiekta niż w zaimportowanym pliku (np. „${ex.i.supplierSku||"brak"}” → „${ex.n}”). Zaktualizować?`,"Zaktualizuj")) return;
+  let k=0;
+  try{
+    for(const x of diff){ busy(`Aktualizowanie nazw ${++k} z ${diff.length}…`); const ni=clone(x.i); ni.supplierSku=x.n; ni.updatedAt=now(); await Store.set("items/"+ni.id, ni); upsertLocal(ni); }
+    busy(); toast(`Zaktualizowano ${diff.length} ${plural(diff.length,"pozycję","pozycje","pozycji")}. Teraz uruchom ponownie „Przypisz zamówienia”.`); refresh();
+  }catch(e){ busy(); toast("Nie udało się zaktualizować: "+(e.message||e), true); }
 }
 
 /* ---------- product import ---------- */
@@ -1496,7 +1512,7 @@ function settingsView(){
   <h2>Nazwy z Subiekta</h2>
   <div class="panel stack">
     <div>${st.sup.meta?`<b>${st.sup.rows.length.toLocaleString("pl-PL")}</b> produktów z nazwą z Subiekta (łączone po EAN).<br><span class="muted small">Plik: ${esc(st.sup.meta.fileName)}, import ${fmtDate(st.sup.meta.importedAt)}</span>`:"Brak danych. Zaimportuj plik EPP z Subiekta GT (albo arkusz z kolumnami EAN i Nazwa)."}</div>
-    <div class="row"><label class="btn">${ICONS.dl}Importuj EPP / CSV / Excel<input type="file" accept=".csv,.txt,.xls,.xlsx,.ods,.epp" class="hidden" id="supFile"></label>${st.sup.meta?`<button class="btn ghost" data-act="clearSup">Usuń dane</button>`:""}</div>
+    <div class="row"><label class="btn">${ICONS.dl}Importuj EPP / CSV / Excel<input type="file" accept=".csv,.txt,.xls,.xlsx,.ods,.epp" class="hidden" id="supFile"></label>${st.sup.meta?`<button class="btn" data-act="refreshSup">Zaktualizuj nazwy w pozycjach</button><button class="btn ghost" data-act="clearSup">Usuń dane</button>`:""}</div>
     <p class="muted small">Po zeskanowaniu produktu nazwa z Subiekta wpisuje się sama w pozycję (pole „Nazwa z Subiekta”). Można ją poprawić ręcznie.</p>
   </div>
   <h2>Listy wyboru</h2>
@@ -1650,6 +1666,7 @@ const ACT={
   baseRetry:async (el)=>{ const id=el.dataset.id; const t=(Sync.out.base||{})[id]; if(t){ t.failed=false; await Sync.saveOut(); Sync.schedule(100); } else await Sync.markBase(id); toast("Ponawiam przesunięcie w Base…"); setTimeout(()=>{ if(st.sub==="form"&&st.form&&st.form.item.id===id) openItem(id); }, 4000); },
   baseRetryAll:async ()=>{ Object.values(Sync.out.base||{}).forEach(t=>t.failed=false); await Sync.saveOut(); Sync.schedule(100); toast("Ponawiam…"); },
   pdfBatch:()=>pdfBatch(),
+  refreshSup:()=>refreshSupNames(false),
   clearSup:async ()=>{ if(await confirmBox("Usunąć wszystkie nazwy z Subiekta? Nazwy zapisane już w pozycjach zostaną.","Usuń",true)){ try{ await saveSupMap([],""); busy(); render(); toast("Usunięto powiązania"); }catch(e){ busy(); toast("Nie udało się usunąć", true); } } },
   syncInfo:()=>{ st.sub=null; st.form=null; go("settings"); setTimeout(()=>{ const s=$("#account"); s&&s.scrollIntoView(); },50); },
   syncNow:()=>Sync.run(),
